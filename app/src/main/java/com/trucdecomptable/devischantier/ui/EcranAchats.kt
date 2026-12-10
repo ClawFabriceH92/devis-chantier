@@ -39,6 +39,7 @@ import com.trucdecomptable.devischantier.devis.Calculs
 import com.trucdecomptable.devischantier.util.Formats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Les achats et la marge (§3.6) : ce que l'artisan achète, relié à ce qu'il
@@ -148,12 +149,17 @@ fun EcranAchats(
             achat = achat,
             onEnregistrer = { a ->
                 portee.launch(Dispatchers.IO) {
-                    val id = dao.enregistrerAchat(a)
+                    // @Upsert renvoie -1 sur une mise à jour : seul un insert
+                    // donne un identifiant. Utiliser cette valeur créait des
+                    // liens et un historique de prix avec achatId = -1 (revue 3).
+                    val idInsere = dao.enregistrerAchat(a)
+                    val id = if (a.id != 0L) a.id else idInsere
                     if (a.id != 0L && a.prixHT != achat.prixHT) {
                         dao.enregistrerPrix(PrixAchat(achatId = id, prixHT = a.prixHT))
                     }
-                    val lie = a.id != 0L || id != 0L
-                    if (lie) lienPour = a.copy(id = id)
+                    if (id > 0L) {
+                        withContext(Dispatchers.Main) { lienPour = a.copy(id = id) }
+                    }
                 }
                 enEdition = null
             },

@@ -79,6 +79,10 @@ fun EcranClients(
         }
         delay(450)
         chargement = true
+        // L'erreur de la requête précédente est effacée : sinon « Aucune
+        // entreprise trouvée » restait affiché au-dessus de résultats valides
+        // (revue 2.11).
+        erreur = ""
         val reponse = RechercheEntreprises.rechercher(rechercheApi)
         chargement = false
         resultats = reponse.getOrElse {

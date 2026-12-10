@@ -2,6 +2,7 @@ package com.trucdecomptable.devischantier.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.trucdecomptable.devischantier.api.PropositionLigne
 import com.trucdecomptable.devischantier.data.Dao
 import com.trucdecomptable.devischantier.data.Ligne
@@ -73,8 +75,59 @@ fun EcranDictee(
     var mode by remember { mutableStateOf("") }
     var analyse by remember { mutableStateOf(false) }
 
+    fun demarrerEcoute() {
+        transcription = ""
+        propositions = emptyList()
+        retenues = emptySet()
+        message = ""
+        ecoute = true
+        moteur.demarrer(
+            onPartiel = { transcription = it },
+            onFinal = {
+                transcription = it
+                ecoute = false
+                portee.launch(Dispatchers.IO) {
+                    analyse = true
+                    val articles = dao.articlesListe()
+                    val resultat = MoteurDictee.traiter(it, articles, reglages)
+                    withContext(Dispatchers.Main) {
+                        analyse = false
+                        propositions = resultat.propositions
+                        retenues = resultat.propositions.indices.toSet()
+                        mode = resultat.mode
+                        message = resultat.message
+                        resultat.commandes.forEach { commande ->
+                            when (commande) {
+                                is Commande.NouvelleSection -> sectionCourante = commande.nom
+                                is Commande.Remise -> remise = commande.pourcentage
+                                Commande.SupprimerDerniereLigne -> {
+                                    // Retire la dernière ligne proposée : la commande
+                                    // était reconnue puis ignorée (revue 3.9).
+                                    if (propositions.isNotEmpty()) {
+                                        propositions = propositions.dropLast(1)
+                                        retenues = retenues.filter { it < propositions.size }.toSet()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            onErreur = {
+                ecoute = false
+                message = it
+            },
+        )
+    }
+
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { accordee ->
-        if (!accordee) message = "Sans autorisation micro, la dictée est impossible. La saisie manuelle reste disponible."
+        if (accordee) {
+            // Le moteur ne démarre qu'ici : lancé juste après permission.launch(),
+            // il échouait au premier usage faute d'autorisation (revue 2.9).
+            demarrerEcoute()
+        } else {
+            message = "Sans autorisation micro, la dictée est impossible. La saisie manuelle reste disponible."
+        }
     }
 
     DisposableEffect(Unit) { onDispose { moteur.arreter() } }
@@ -104,43 +157,15 @@ fun EcranDictee(
                         if (ecoute) {
                             moteur.arreter()
                             ecoute = false
+                        } else if (
+                            ContextCompat.checkSelfPermission(contexte, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            demarrerEcoute()
                         } else {
+                            // L'écoute démarre dans le callback d'autorisation,
+                            // pas avant de l'avoir obtenue (revue 2.9).
                             permission.launch(Manifest.permission.RECORD_AUDIO)
-                            transcription = ""
-                            propositions = emptyList()
-                            retenues = emptySet()
-                            message = ""
-                            ecoute = true
-                            moteur.demarrer(
-                                onPartiel = { transcription = it },
-                                onFinal = {
-                                    transcription = it
-                                    ecoute = false
-                                    portee.launch(Dispatchers.IO) {
-                                        analyse = true
-                                        val articles = dao.articlesListe()
-                                        val resultat = MoteurDictee.traiter(it, articles, reglages)
-                                        withContext(Dispatchers.Main) {
-                                            analyse = false
-                                            propositions = resultat.propositions
-                                            retenues = resultat.propositions.indices.toSet()
-                                            mode = resultat.mode
-                                            message = resultat.message
-                                            resultat.commandes.forEach { commande ->
-                                                when (commande) {
-                                                    is Commande.NouvelleSection -> sectionCourante = commande.nom
-                                                    is Commande.Remise -> remise = commande.pourcentage
-                                                    Commande.SupprimerDerniereLigne -> Unit
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                onErreur = {
-                                    ecoute = false
-                                    message = it
-                                },
-                            )
                         }
                     },
                 )

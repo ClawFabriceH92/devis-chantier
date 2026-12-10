@@ -80,7 +80,11 @@ object DicteeParser {
         for (morceau in decouper(phrase)) {
             val texte = morceau.trim()
             if (texte.isBlank()) continue
-            if (texte.endsWith("?") || texte.contains("dernière ligne")) continue
+            // Une question n'est jamais une commande.
+            if (texte.endsWith("?")) continue
+            // La commande est reconnue AVANT tout filtre : l'ancien test
+            // « contient dernière ligne » écartait le segment avant l'appel,
+            // rendant Commande.SupprimerDerniereLigne inatteignable (revue 3.9).
             val commande = reconnaitreCommande(texte)
             if (commande != null) {
                 commandes.add(commande)

@@ -2,6 +2,7 @@ package com.trucdecomptable.devischantier.data
 
 import android.content.Context
 import com.trucdecomptable.devischantier.util.Diag
+import com.trucdecomptable.devischantier.util.Formats
 import org.json.JSONObject
 
 /**
@@ -103,7 +104,9 @@ object Catalogues {
                             familleId = idSous,
                             libelle = article.libelle,
                             unite = article.unite,
-                            prixHT = (article.prixHT * facteur * 100).toLong() / 100.0,
+                            // Même arrondi que partout ailleurs : la troncature
+                            // faisait perdre un centime à l'installation (revue 2.12).
+                            prixHT = Formats.arrondi2(article.prixHT * facteur),
                             tauxTva = article.tauxTva,
                             nature = article.nature,
                             synonymes = article.synonymes,

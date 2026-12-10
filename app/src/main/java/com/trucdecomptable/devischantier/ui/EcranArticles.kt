@@ -88,12 +88,20 @@ fun EcranArticles(
                 contexte.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
             }.getOrDefault("")
             val lignes = Exports.importerCatalogue(texte)
-            val existantes = dao.famillesListe()
+            // Les familles déjà vues dans CE fichier sont mémorisées au fur et
+            // à mesure : deux articles d'une même nouvelle famille créaient
+            // auparavant deux familles homonymes (revue 2.10).
+            val famillesConnues = dao.famillesListe()
+                .associateByTo(mutableMapOf()) { it.nom.lowercase(java.util.Locale.FRANCE) }
             var ajoutes = 0
             for (ligne in lignes) {
                 val idFamille = ligne.famille?.let { nom ->
-                    existantes.firstOrNull { it.nom.equals(nom, ignoreCase = true) }?.id
-                        ?: dao.enregistrerFamille(Famille(nom = nom))
+                    val cle = nom.lowercase(java.util.Locale.FRANCE)
+                    famillesConnues[cle]?.id ?: run {
+                        val nouvelle = Famille(id = dao.enregistrerFamille(Famille(nom = nom)), nom = nom)
+                        famillesConnues[cle] = nouvelle
+                        nouvelle.id
+                    }
                 }
                 dao.enregistrerArticle(
                     Article(
