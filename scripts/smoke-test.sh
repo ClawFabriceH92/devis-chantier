@@ -109,7 +109,9 @@ sleep 4
 verifier "Client et objet"
 verifier "Objet du devis"
 verifier "Validité (jours)"
-voir "Lignes du devis"
+# Le titre « Lignes du devis » peut être sorti de l'écran après le défilement
+# vers les champs suivants : c'est « Ajouter une ligne », dans la même carte,
+# qui prouve que la section est rendue.
 verifier "Ajouter une ligne"
 $UI capture devis-edition
 
