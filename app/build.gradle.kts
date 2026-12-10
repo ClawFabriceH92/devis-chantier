@@ -58,7 +58,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 5
-         = "1.0.4"
+         versionName = "1.0.4"
         resourceConfigurations += listOf("fr")
         // Les vérifications qui exigent un vrai Android (PDF, Keystore, Room).
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
