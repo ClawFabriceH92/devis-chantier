@@ -78,6 +78,21 @@ class ExportsEtRappelsTest {
     }
 
     @Test
+    fun csv_neutralise_les_formules_destinees_au_tableur() {
+        // Un devis dicté peut contenir « =HYPERLINK(...) » : la cellule doit
+        // être préfixée d'une apostrophe pour ne pas s'exécuter (revue 4.5).
+        val piege = listOf(
+            Ligne(devisId = 1, designation = "=HYPERLINK(\"http://x\")", quantite = 1.0, prixUnitaireHT = 10.0),
+            Ligne(devisId = 1, designation = "@SUM(1+1)", quantite = 1.0, prixUnitaireHT = -5.0),
+        )
+        val csv = Exports.csvDevis(devis().copy(objet = "+projet"), null, piege)
+        assertTrue(csv.contains("\"'=HYPERLINK"))
+        assertTrue(csv.contains("'@SUM(1+1)"))
+        // Les montants négatifs restent des nombres, sans apostrophe.
+        assertTrue(csv.contains(";-5,00"))
+    }
+
+    @Test
     fun import_catalogue_lit_les_colonnes_dans_un_ordre_quelconque() {
         val csv = """
             libelle;prix_ht;unite;taux_tva;famille

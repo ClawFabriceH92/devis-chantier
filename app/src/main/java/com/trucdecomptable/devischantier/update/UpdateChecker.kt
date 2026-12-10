@@ -37,6 +37,8 @@ object UpdateChecker {
         val version: String,
         val apkUrl: String,
         val notes: String = "",
+        /** SHA-256 publié à côté de l'APK ; vide si le manifeste n'en donne pas. */
+        val sha256: String = "",
     )
 
     /** Three outcomes: available, up to date, or "could not ask". */
@@ -115,11 +117,22 @@ object UpdateChecker {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val version = extractVersion(json.optString("version", "")) ?: return null
         val apkUrl = json.optString("apk", "").ifBlank { APK_URL }
+        // L'URL vient d'un fichier public : seul le dépôt officiel peut la
+        // fournir, sinon n'importe quel miroir ferait installer son APK (revue 4.2).
+        if (!adresseApkAutorisee(apkUrl)) return null
         return if (compareVersions(version, installed) > 0) {
-            CheckResult.Available(UpdateInfo(version, apkUrl, json.optString("notes", "")))
+            CheckResult.Available(
+                UpdateInfo(version, apkUrl, json.optString("notes", ""), json.optString("sha256", "")),
+            )
         } else {
             CheckResult.UpToDate
         }
+    }
+
+    /** Un APK ne se télécharge que depuis une release du dépôt officiel. */
+    fun adresseApkAutorisee(url: String): Boolean {
+        val propre = url.trim().substringBefore('?').substringBefore('#')
+        return propre.startsWith("https://github.com/$REPO/releases/download/")
     }
 
     internal fun parseApi(body: String, installed: String): CheckResult? {
@@ -135,7 +148,7 @@ object UpdateChecker {
                 ?: extractVersion(release.optString("name", ""))
                 ?: continue
             val assets = release.optJSONArray("assets") ?: JSONArray()
-            val apkUrl = pickApk(assets, version) ?: continue
+            val apkUrl = pickApk(assets, version)?.takeIf { adresseApkAutorisee(it) } ?: continue
             if (compareVersions(version, installed) > 0) {
                 val candidate = UpdateInfo(version, apkUrl, release.optString("body", ""))
                 if (meilleure == null || compareVersions(candidate.version, meilleure!!.version) > 0) {

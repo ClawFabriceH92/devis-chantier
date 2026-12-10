@@ -207,10 +207,20 @@ object Exports {
         return cellules
     }
 
-    private fun echapper(texte: String): String =
-        if (texte.contains(SEPARATEUR) || texte.contains("\n") || texte.contains('"')) {
-            "\"" + texte.replace("\"", "\"\"") + "\""
-        } else texte
+    /**
+     * Une cellule qui commence par `=`, `+`, `-` ou `@` est interprétée comme
+     * une formule par Excel/LibreOffice : on la neutralise par une apostrophe.
+     * Les nombres (« -5,00 ») restent des nombres (revue 4.5).
+     */
+    private fun echapper(texte: String): String {
+        val debut = texte.firstOrNull()
+        val formule = debut != null && debut in charArrayOf('=', '+', '-', '@', '\t', '\r') &&
+            !texte.matches(Regex("""^-?\d+(?:[.,]\d+)?$"""))
+        val sur = if (formule) "'$texte" else texte
+        return if (sur.contains(SEPARATEUR) || sur.contains("\n") || sur.contains('"')) {
+            "\"" + sur.replace("\"", "\"\"") + "\""
+        } else sur
+    }
 
     private fun montantCsv(valeur: Double): String = String.format(Locale.FRANCE, "%.2f", valeur)
 }
