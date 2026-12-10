@@ -32,7 +32,12 @@ object UpdateManager {
 
     sealed interface State {
         data object Idle : State
-        data class Available(val version: String, val notes: String, val apkUrl: String) : State
+        data class Available(
+            val version: String,
+            val notes: String,
+            val apkUrl: String,
+            val sha256: String = "",
+        ) : State
         data class Downloading(val version: String, val progress: Float) : State
         data class ReadyToInstall(val version: String, val file: File) : State
         data class UpToDate(val version: String) : State
@@ -105,11 +110,13 @@ object UpdateManager {
                         return@launch
                     }
                     Diag.record("maj", "version ${info.version} disponible")
-                    _state.value = State.Available(info.version, info.notes, info.apkUrl)
+                    _state.value = State.Available(info.version, info.notes, info.apkUrl, info.sha256)
                     // A new version is only worth a dialog when installing it costs
                     // a tap: on an unmetered network the APK is fetched right away,
                     // so the user finds "Installer" waiting next time.
-                    if (!manual && context != null) preparerEnSilence(context, info.version, info.apkUrl)
+                    if (!manual && context != null) {
+                        preparerEnSilence(context, info.version, info.apkUrl, info.sha256)
+                    }
                 }
 
                 UpdateChecker.CheckResult.UpToDate -> {
@@ -132,8 +139,8 @@ object UpdateManager {
      * networks: pulling 55 MB from mobile data unannounced is not a favour.
      * Everything else stays the explicit "Télécharger" button.
      */
-    private suspend fun preparerEnSilence(context: Context, version: String, url: String) {
-        val dejaLa = fichierValide(context, version)
+    private suspend fun preparerEnSilence(context: Context, version: String, url: String, sha256: String) {
+        val dejaLa = fichierValide(context, version, sha256)
         if (dejaLa != null) {
             _state.value = State.ReadyToInstall(version, dejaLa)
             return
@@ -143,12 +150,12 @@ object UpdateManager {
             return
         }
         _state.value = State.Downloading(version, 0f)
-        val result = runCatching { fetch(context, version, url) }
+        val result = runCatching { fetch(context, version, url, sha256) }
         _state.value = result.fold(
             onSuccess = { State.ReadyToInstall(version, it) },
             onFailure = {
                 Diag.record("maj", it)
-                State.Available(version, "", url)
+                State.Available(version, "", url, sha256)
             },
         )
     }
@@ -162,12 +169,31 @@ object UpdateManager {
     }.getOrDefault(false)
 
     /** The APK already on disk for [version], if it is a real one. */
-    private fun fichierValide(context: Context, version: String): File? {
+    private fun fichierValide(context: Context, version: String, sha256: String): File? {
         val fichier = File(File(context.filesDir, DIR), "devis-chantier-v$version.apk")
         if (!fichier.exists() || fichier.length() == 0L) return null
+        // L'empreinte publiée prime : un fichier local altéré ne doit pas être
+        // proposé à l'installation (revue 4.2).
+        if (sha256.isNotBlank()) {
+            return fichier.takeIf { empreinte(it).equals(sha256, ignoreCase = true) }
+        }
         val entete = ByteArray(2)
         runCatching { fichier.inputStream().use { it.read(entete) } }.getOrNull()
         return if (String(entete) == "PK") fichier else null
+    }
+
+    /** SHA-256 du fichier, en hexadécimal minuscule. */
+    internal fun empreinte(fichier: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fichier.inputStream().use { flux ->
+            val tampon = ByteArray(64 * 1024)
+            var lu = flux.read(tampon)
+            while (lu != -1) {
+                digest.update(tampon, 0, lu)
+                lu = flux.read(tampon)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun download(context: Context) {
@@ -175,7 +201,7 @@ object UpdateManager {
         if (job?.isActive == true) return
         job = scope.launch {
             _state.value = State.Downloading(available.version, 0f)
-            val result = runCatching { fetch(context, available.version, available.apkUrl) }
+            val result = runCatching { fetch(context, available.version, available.apkUrl, available.sha256) }
             _state.value = result.fold(
                 onSuccess = { State.ReadyToInstall(available.version, it) },
                 onFailure = {
@@ -186,8 +212,13 @@ object UpdateManager {
         }
     }
 
-    private suspend fun fetch(context: Context, version: String, url: String): File =
+    private suspend fun fetch(context: Context, version: String, url: String, sha256: String): File =
         withContext(Dispatchers.IO) {
+            // Double contrôle : même si le manifeste a été modifié, on ne
+            // télécharge un APK que depuis le dépôt officiel.
+            if (!UpdateChecker.adresseApkAutorisee(url)) {
+                error("adresse de téléchargement refusée : hors du dépôt officiel")
+            }
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
             val target = File(dir, "devis-chantier-v$version.apk")
@@ -224,6 +255,14 @@ object UpdateManager {
             if (String(entete) != "PK") {
                 target.delete()
                 error("fichier téléchargé invalide (ce n'est pas un APK)")
+            }
+            // Intégrité : l'APK doit correspondre au SHA-256 publié avec la
+            // version, sinon on refuse de l'installer (revue 4.2).
+            if (sha256.isBlank()) {
+                Diag.record("maj", "aucune empreinte SHA-256 publiée pour v$version")
+            } else if (!empreinte(target).equals(sha256, ignoreCase = true)) {
+                target.delete()
+                error("empreinte SHA-256 différente de celle publiée : APK refusé")
             }
             target
         }

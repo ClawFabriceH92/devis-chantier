@@ -246,9 +246,19 @@ class Reglages(context: Context) {
      */
     var motDePasseSauvegarde: String?
         get() = prefs.getString("sauvegarde_mdp_chiffre", null)?.let { Coffre.dechiffrer(it) }
-        set(v) = prefs.edit()
-            .putString("sauvegarde_mdp_chiffre", v?.takeIf { it.isNotBlank() }?.let { Coffre.chiffrer(it) })
-            .apply()
+            ?: Coffre.motDePasseEnMemoire
+        set(v) {
+            val clair = v?.takeIf { it.isNotBlank() }
+            Coffre.motDePasseEnMemoire = clair
+            val chiffre = clair?.let { Coffre.chiffrer(it) }
+            prefs.edit().putString("sauvegarde_mdp_chiffre", chiffre).apply()
+            motDePasseNonSecurise = clair != null && chiffre == null
+        }
+
+    /** Vrai quand la phrase n'a pas pu être chiffrée par le Keystore du téléphone. */
+    var motDePasseNonSecurise: Boolean
+        get() = prefs.getBoolean("sauvegarde_mdp_non_securise", false)
+        set(v) = prefs.edit().putBoolean("sauvegarde_mdp_non_securise", v).apply()
 
     // ---- apparence mode chantier (U-08) ----
     var modeChantier: Boolean

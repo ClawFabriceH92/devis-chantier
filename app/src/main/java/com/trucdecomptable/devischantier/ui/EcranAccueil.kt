@@ -43,7 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.trucdecomptable.devischantier.data.Devis
+import com.trucdecomptable.devischantier.data.Reglages
 import com.trucdecomptable.devischantier.data.Statut
+import com.trucdecomptable.devischantier.devis.OperationsDevis
+import com.trucdecomptable.devischantier.rappels.AnalyseRappels
 import com.trucdecomptable.devischantier.util.Formats
 
 /**
@@ -54,6 +57,7 @@ import com.trucdecomptable.devischantier.util.Formats
 fun EcranAccueil(
     devis: List<Devis>,
     nomEntreprise: String,
+    reglages: Reglages,
     onOuvrir: (Long) -> Unit,
     onNouveau: () -> Unit,
     onDictee: () -> Unit,
@@ -65,9 +69,13 @@ fun EcranAccueil(
     var menuPour by remember { mutableStateOf<Devis?>(null) }
 
     val maintenant = System.currentTimeMillis()
-    val expirants = devis.filter {
-        it.statut == Statut.ENVOYE && it.dateLimite in maintenant..(maintenant + 7 * 86_400_000L)
-    }
+    // Mêmes règles que le worker de rappels, avec les réglages de l'artisan :
+    // les 7 jours en dur contredisaient relanceJoursApres et rappelJoursAvant
+    // (revue 2.3 / 1.7).
+    val expirants = AnalyseRappels.devisExpirant(devis, maintenant, reglages.rappelJoursAvant)
+    val aRelancer = AnalyseRappels.devisARelancer(devis, maintenant, reglages.relanceJoursApres)
+        .map { it.id }
+        .toSet()
 
     val filtres = listOf(
         "TOUS" to "Tous",
@@ -84,8 +92,7 @@ fun EcranAccueil(
             when (filtre) {
                 "TOUS" -> true
                 "CLOS" -> d.statut == Statut.REFUSE || d.statut == Statut.EXPIRE
-                "A_RELANCER" -> d.statut == Statut.ENVOYE &&
-                    maintenant - (d.dateEnvoi ?: d.dateDevis) > 7 * 86_400_000L
+                "A_RELANCER" -> d.id in aRelancer
                 else -> d.statut == filtre
             }
         }
@@ -209,24 +216,34 @@ fun EcranAccueil(
     }
 
     menuPour?.let { d ->
+        val actions = OperationsDevis.transitions(d.statut)
         MenuActions(
             titre = "Devis ${d.numero} · ${d.clientNom}",
             actions = buildList {
                 add("Ouvrir le devis" to { onOuvrir(d.id) })
-                add("Dupliquer" to { onAction(d, "DUPLIQUER") })
-                if (d.statut == Statut.ENVOYE) {
-                    add("Relancer le client" to { onAction(d, "RELANCER") })
-                    add("Marquer accepté" to { onAction(d, "ACCEPTER") })
+                // Le menu suit le même tableau de transitions que le détail :
+                // un devis refusé ne peut plus être facturé, et « accepté »
+                // passe toujours par le bon pour accord (revue 2.2).
+                if (OperationsDevis.Action.DUPLIQUER in actions) {
+                    add("Dupliquer" to { onAction(d, OperationsDevis.Action.DUPLIQUER) })
                 }
-                if (d.statut == Statut.ACCEPTE || d.statut == Statut.TRANSMIS) {
-                    add("Transmettre au comptable" to { onAction(d, "TRANSMETTRE") })
-                    add("Marquer facturé" to { onAction(d, "FACTURE") })
+                if (OperationsDevis.Action.RELANCER in actions) {
+                    add("Relancer le client" to { onAction(d, OperationsDevis.Action.RELANCER) })
                 }
-                if (d.statut == Statut.BROUILLON) {
-                    add("Supprimer le brouillon" to { onAction(d, "SUPPRIMER") })
+                if (OperationsDevis.Action.SIGNER in actions) {
+                    add("Faire signer (bon pour accord)" to { onAction(d, OperationsDevis.Action.SIGNER) })
                 }
-                if (d.statut != Statut.BROUILLON) {
-                    add("Créer une nouvelle version" to { onAction(d, "VERSION") })
+                if (OperationsDevis.Action.TRANSMETTRE in actions) {
+                    add("Transmettre au comptable" to { onAction(d, OperationsDevis.Action.TRANSMETTRE) })
+                }
+                if (OperationsDevis.Action.FACTURE in actions) {
+                    add("Marquer facturé" to { onAction(d, OperationsDevis.Action.FACTURE) })
+                }
+                if (OperationsDevis.Action.SUPPRIMER in actions) {
+                    add("Supprimer le brouillon" to { onAction(d, OperationsDevis.Action.SUPPRIMER) })
+                }
+                if (OperationsDevis.Action.VERSION in actions) {
+                    add("Créer une nouvelle version" to { onAction(d, OperationsDevis.Action.VERSION) })
                 }
             },
             fermer = { menuPour = null },

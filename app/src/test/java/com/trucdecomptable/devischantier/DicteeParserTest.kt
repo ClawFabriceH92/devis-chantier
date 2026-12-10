@@ -75,6 +75,21 @@ class DicteeParserTest {
     }
 
     @Test
+    fun commande_supprimer_derniere_ligne_atteint_analyser() {
+        // analyser() écartait tout segment contenant « dernière ligne » avant
+        // de reconnaître la commande : elle était inatteignable (revue 3.9).
+        val resultat = DicteeParser.analyser("supprime la dernière ligne")
+        assertEquals(listOf<Commande>(Commande.SupprimerDerniereLigne), resultat.commandes)
+        assertTrue(resultat.lignes.isEmpty())
+    }
+
+    @Test
+    fun une_question_n_est_pas_une_commande() {
+        val resultat = DicteeParser.analyser("combien coûte la dernière ligne ?")
+        assertTrue(resultat.commandes.isEmpty())
+    }
+
+    @Test
     fun commande_remise() {
         val commande = DicteeParser.reconnaitreCommande("remise de 5 %")
         assertTrue(commande is Commande.Remise)

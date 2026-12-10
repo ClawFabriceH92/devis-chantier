@@ -22,8 +22,7 @@
         android:shortcutShortLabel="@string/shortcut_devis"
         android:shortcutLongLabel="@string/shortcut_devis_long">
         <intent
-            android:action="android.intent.action.VIEW"
-            android:data="devischantier://nouveau"
+            android:action="android.intent.action.MAIN"
             android:targetClass="com.trucdecomptable.devischantier.MainActivity"
             android:targetPackage="com.trucdecomptable.devischantier" />
         <categories android:name="android.shortcut.conversation" />

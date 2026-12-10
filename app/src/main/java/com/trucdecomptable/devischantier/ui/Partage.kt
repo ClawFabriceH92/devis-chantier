@@ -17,6 +17,7 @@ object Partage {
     fun uri(context: Context, fichier: File): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", fichier)
 
+    /** Vrai quand l'écran de partage a bien été ouvert ; faux sinon. */
     fun envoyer(
         context: Context,
         fichiers: List<File>,
@@ -24,9 +25,9 @@ object Partage {
         sujet: String,
         corps: String,
         typeMime: String = "*/*",
-    ) {
-        if (fichiers.isEmpty()) return
-        runCatching {
+    ): Boolean {
+        if (fichiers.isEmpty()) return false
+        return runCatching {
             val uris = ArrayList(fichiers.map { uri(context, it) })
             val intention = Intent(
                 if (fichiers.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE,
@@ -48,7 +49,8 @@ object Partage {
             context.startActivity(Intent.createChooser(intention, "Envoyer le devis").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
-        }.onFailure { Diag.record("partage", it) }
+            true
+        }.onFailure { Diag.record("partage", it) }.getOrDefault(false)
     }
 
     /** Partage libre : SMS, WhatsApp, Drive… pour le PDF seul (E-01). */

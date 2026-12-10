@@ -45,7 +45,6 @@ import com.trucdecomptable.devischantier.data.Dao
 import com.trucdecomptable.devischantier.data.Devis
 import com.trucdecomptable.devischantier.data.Evenement
 import com.trucdecomptable.devischantier.data.Reglages
-import com.trucdecomptable.devischantier.data.Statut
 import com.trucdecomptable.devischantier.devis.Calculs
 import com.trucdecomptable.devischantier.devis.Mentions
 import com.trucdecomptable.devischantier.devis.OperationsDevis
@@ -90,19 +89,42 @@ fun EcranDetailDevis(
     }
     val client = clients.firstOrNull { it.id == courant.clientId }
     val totaux = Calculs.totaux(lignes, courant.remiseGlobalePct)
+    val actions = OperationsDevis.transitions(courant.statut)
 
-    fun preparerEtEnvoyer(destinataires: List<String>, sujet: String, corps: String) {
+    /**
+     * Prépare puis envoie ; [apresEnvoi] (le verrouillage du devis) n'est
+     * exécuté qu'après une préparation réussie, dans la même coroutine.
+     * Sinon un devis dont les mentions manquent passait en « envoyé », daté et
+     * non modifiable, alors qu'aucun e-mail n'était parti (revue 2.1).
+     */
+    fun preparerEtEnvoyer(
+        destinataires: List<String>,
+        sujet: String,
+        corps: String,
+        apresEnvoi: suspend () -> Unit,
+    ) {
         portee.launch(Dispatchers.IO) {
             val preparation = OperationsDevis.preparer(contexte, courant, lignes, client, reglages)
-            withContext(Dispatchers.Main) {
-                if (!preparation.ok) {
+            if (!preparation.ok) {
+                withContext(Dispatchers.Main) {
                     manquantes = preparation.manquantes
                     message = preparation.message
-                    return@withContext
                 }
-                val fichiers = listOfNotNull(preparation.pdf, preparation.donnees)
-                Partage.envoyer(contexte, fichiers, destinataires, sujet, corps)
+                return@launch
             }
+            withContext(Dispatchers.Main) {
+                manquantes = emptyList()
+                message = ""
+            }
+            val fichiers = listOfNotNull(preparation.pdf, preparation.donnees)
+            val parti = Partage.envoyer(contexte, fichiers, destinataires, sujet, corps)
+            if (!parti) {
+                withContext(Dispatchers.Main) {
+                    message = "Aucune application d'envoi n'a accepté le document : le devis reste modifiable."
+                }
+                return@launch
+            }
+            apresEnvoi()
         }
     }
 
@@ -202,46 +224,54 @@ fun EcranDetailDevis(
                             Formats.euros(totaux.totalTTC), Formats.euros(totaux.totalHT),
                             Formats.date(courant.dateLimite), reglages.entrepriseNom, Formats.date(courant.dateDevis),
                         )
-                        preparerEtEnvoyer(listOfNotNull(client?.email), objet, corps)
-                        portee.launch(Dispatchers.IO) {
+                        preparerEtEnvoyer(listOfNotNull(client?.email), objet, corps) {
                             OperationsDevis.marquerEnvoye(dao, courant, client, lignes, reglages)
-                        }
-                    },
-                )
-                Spacer(Modifier.height(10.dp))
-                BoutonSecondaire(
-                    "Faire signer sur place (bon pour accord)",
-                    onClick = { signatureDemandee = true },
-                    icone = Icons.Default.Edit,
-                )
-                Spacer(Modifier.height(10.dp))
-                BoutonSecondaire(
-                    "Transmettre au comptable",
-                    onClick = {
-                        val destinataires = reglages.destinatairesComptable() +
-                            if (reglages.copieArtisan && reglages.email.isNotBlank()) listOf(reglages.email) else emptyList()
-                        if (destinataires.isEmpty()) {
-                            message = "Aucun destinataire administratif : renseignez l'email du comptable dans les réglages."
-                        } else {
-                            val objet = Partage.modele(
-                                reglages.modeleComptableObjet, courant.numero, courant.clientNom, courant.objet,
-                                Formats.euros(totaux.totalTTC), Formats.euros(totaux.totalHT),
-                                Formats.date(courant.dateLimite), reglages.entrepriseNom, Formats.date(courant.dateDevis),
-                            )
-                            val corps = Partage.modele(
-                                reglages.modeleComptableCorps, courant.numero, courant.clientNom, courant.objet,
-                                Formats.euros(totaux.totalTTC), Formats.euros(totaux.totalHT),
-                                Formats.date(courant.dateLimite), reglages.entrepriseNom, Formats.date(courant.dateDevis),
-                            )
-                            preparerEtEnvoyer(destinataires, objet, corps)
-                            portee.launch(Dispatchers.IO) {
-                                OperationsDevis.marquerTransmis(dao, courant, destinataires.joinToString(", "))
+                            withContext(Dispatchers.Main) {
+                                message = "Devis envoyé au client."
                             }
                         }
                     },
                 )
                 Spacer(Modifier.height(10.dp))
-                if (courant.statut == Statut.ENVOYE || courant.statut == Statut.EXPIRE) {
+                if (actions.contains(OperationsDevis.Action.SIGNER)) {
+                    BoutonSecondaire(
+                        "Faire signer sur place (bon pour accord)",
+                        onClick = { signatureDemandee = true },
+                        icone = Icons.Default.Edit,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (actions.contains(OperationsDevis.Action.TRANSMETTRE)) {
+                    BoutonSecondaire(
+                        "Transmettre au comptable",
+                        onClick = {
+                            val destinataires = reglages.destinatairesComptable() +
+                                if (reglages.copieArtisan && reglages.email.isNotBlank()) listOf(reglages.email) else emptyList()
+                            if (destinataires.isEmpty()) {
+                                message = "Aucun destinataire administratif : renseignez l'email du comptable dans les réglages."
+                            } else {
+                                val objet = Partage.modele(
+                                    reglages.modeleComptableObjet, courant.numero, courant.clientNom, courant.objet,
+                                    Formats.euros(totaux.totalTTC), Formats.euros(totaux.totalHT),
+                                    Formats.date(courant.dateLimite), reglages.entrepriseNom, Formats.date(courant.dateDevis),
+                                )
+                                val corps = Partage.modele(
+                                    reglages.modeleComptableCorps, courant.numero, courant.clientNom, courant.objet,
+                                    Formats.euros(totaux.totalTTC), Formats.euros(totaux.totalHT),
+                                    Formats.date(courant.dateLimite), reglages.entrepriseNom, Formats.date(courant.dateDevis),
+                                )
+                                preparerEtEnvoyer(destinataires, objet, corps) {
+                                    OperationsDevis.marquerTransmis(dao, courant, destinataires.joinToString(", "))
+                                    withContext(Dispatchers.Main) {
+                                        message = "Devis transmis au comptable."
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (actions.contains(OperationsDevis.Action.RELANCER)) {
                     BoutonSecondaire(
                         if (relanceFaite) "Relance envoyée" else "Relancer le client",
                         onClick = {
@@ -258,7 +288,7 @@ fun EcranDetailDevis(
                     )
                     Spacer(Modifier.height(10.dp))
                 }
-                if (courant.statut != Statut.BROUILLON && courant.statut != Statut.FACTURE) {
+                if (actions.contains(OperationsDevis.Action.FACTURE)) {
                     BoutonSecondaire(
                         "Marquer facturé",
                         onClick = {
@@ -268,7 +298,7 @@ fun EcranDetailDevis(
                     )
                     Spacer(Modifier.height(10.dp))
                 }
-                if (courant.statut != Statut.BROUILLON) {
+                if (actions.contains(OperationsDevis.Action.VERSION)) {
                     BoutonSecondaire(
                         "Créer une nouvelle version",
                         onClick = {
@@ -280,7 +310,7 @@ fun EcranDetailDevis(
                     )
                     Spacer(Modifier.height(10.dp))
                 }
-                if (courant.statut == Statut.BROUILLON) {
+                if (actions.contains(OperationsDevis.Action.SUPPRIMER)) {
                     BoutonSecondaire(
                         "Modifier le brouillon",
                         onClick = onModifier,

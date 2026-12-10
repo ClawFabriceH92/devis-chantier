@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sauvegarde Android (API 30 et moins). Les données commerciales de l'artisan
+  (base clients/devis, PDF, signatures, archives chiffrées, préférences et clé
+  API) ne partent pas dans le cloud : la sauvegarde de l'application est le
+  fichier .dcb chiffré par une phrase secrète (revue 4.1).
+-->
+<full-backup-content>
+    <exclude domain="database" path="devis-chantier.db" />
+    <exclude domain="database" path="devis-chantier.db-wal" />
+    <exclude domain="database" path="devis-chantier.db-shm" />
+    <exclude domain="file" path="devis/" />
+    <exclude domain="file" path="signatures/" />
+    <exclude domain="file" path="sauvegardes/" />
+    <exclude domain="file" path="exports/" />
+    <exclude domain="file" path="attestations/" />
+    <exclude domain="sharedpref" path="reglages.xml" />
+</full-backup-content>

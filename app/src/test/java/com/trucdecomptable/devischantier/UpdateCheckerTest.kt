@@ -16,19 +16,29 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.compareVersions("2.0", "1.99.99") > 0)
     }
 
+    private val apkOfficiel =
+        "https://github.com/${UpdateChecker.REPO}/releases/download/latest/app-release.apk"
+
     @Test
     fun manifeste_version_plus_recente_propose_la_mise_a_jour() {
-        val corps = """{"version":"1.2.0","notes":"correctifs","apk":"https://exemple/app.apk"}"""
+        val corps = """{"version":"1.2.0","notes":"correctifs","apk":"$apkOfficiel","sha256":"abc123"}"""
         val resultat = UpdateChecker.parseManifest(corps, "1.0.0")
         assertTrue(resultat is UpdateChecker.CheckResult.Available)
         val disponible = resultat as UpdateChecker.CheckResult.Available
         assertEquals("1.2.0", disponible.info.version)
-        assertEquals("https://exemple/app.apk", disponible.info.apkUrl)
+        assertEquals(apkOfficiel, disponible.info.apkUrl)
+        assertEquals("abc123", disponible.info.sha256)
+    }
+
+    @Test
+    fun manifeste_hors_du_depot_officiel_est_refuse() {
+        val corps = """{"version":"1.2.0","apk":"https://exemple/app.apk","sha256":"abc123"}"""
+        assertNull(UpdateChecker.parseManifest(corps, "1.0.0"))
     }
 
     @Test
     fun manifeste_meme_version_est_a_jour() {
-        val corps = """{"version":"1.0.0","apk":"https://exemple/app.apk"}"""
+        val corps = """{"version":"1.0.0","apk":"$apkOfficiel"}"""
         assertTrue(UpdateChecker.parseManifest(corps, "1.0.0") is UpdateChecker.CheckResult.UpToDate)
     }
 
@@ -40,14 +50,15 @@ class UpdateCheckerTest {
 
     @Test
     fun api_choisit_la_version_la_plus_haute_avec_un_apk() {
+        val base = "https://github.com/${UpdateChecker.REPO}/releases/download"
         val corps = """
             [
               {"tag_name":"v1.1.0","name":"Devis Chantier v1.1.0","draft":false,
-               "assets":[{"name":"app-release.apk","browser_download_url":"https://exemple/1.1.apk"}]},
+               "assets":[{"name":"app-release.apk","browser_download_url":"$base/v1.1.0/app-release.apk"}]},
               {"tag_name":"v1.3.0","name":"Devis Chantier v1.3.0","draft":false,
-               "assets":[{"name":"app-release.apk","browser_download_url":"https://exemple/1.3.apk"}]},
+               "assets":[{"name":"app-release.apk","browser_download_url":"$base/v1.3.0/app-release.apk"}]},
               {"tag_name":"v1.2.0","name":"v1.2.0","draft":true,
-               "assets":[{"name":"app-release.apk","browser_download_url":"https://exemple/1.2.apk"}]}
+               "assets":[{"name":"app-release.apk","browser_download_url":"$base/v1.2.0/app-release.apk"}]}
             ]
         """.trimIndent()
         val resultat = UpdateChecker.parseApi(corps, "1.0.0")

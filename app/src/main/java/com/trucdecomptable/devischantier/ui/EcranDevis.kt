@@ -105,6 +105,10 @@ fun EcranDevis(
     val client = clients.firstOrNull { it.id == courant.clientId }
 
     fun maj(nouveau: Devis) {
+        // Le verrou n'est pas qu'un affichage : un devis envoyé, accepté ou
+        // facturé ne se réécrit pas, sinon le PDF régénéré ne correspond plus
+        // à ce que le client a reçu (revue 2.1/6.3).
+        if (verrouille) return
         portee.launch(Dispatchers.IO) { dao.enregistrerDevis(nouveau) }
     }
 
@@ -139,11 +143,13 @@ fun EcranDevis(
                     "Objet du devis",
                     courant.objet,
                     onValeur = { maj(courant.copy(objet = it)) },
+                    actif = !verrouille,
                 )
                 ChampTexte(
                     "Adresse du chantier (si différente)",
                     courant.adresseChantier.orEmpty(),
                     onValeur = { maj(courant.copy(adresseChantier = it.ifBlank { null })) },
+                    actif = !verrouille,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -152,6 +158,7 @@ fun EcranDevis(
                             courant.validiteJours.toString(),
                             onValeur = { maj(courant.copy(validiteJours = it.toIntOrNull() ?: 0)) },
                             clavier = KeyboardType.Number,
+                            actif = !verrouille,
                         )
                     }
                     Column(Modifier.weight(1f)) {
@@ -160,6 +167,7 @@ fun EcranDevis(
                             Formats.nombre(courant.acomptePct),
                             onValeur = { maj(courant.copy(acomptePct = Formats.montant(it) ?: 0.0)) },
                             clavier = KeyboardType.Decimal,
+                            actif = !verrouille,
                         )
                     }
                     Column(Modifier.weight(1f)) {
@@ -168,6 +176,7 @@ fun EcranDevis(
                             Formats.nombre(courant.remiseGlobalePct),
                             onValeur = { maj(courant.copy(remiseGlobalePct = Formats.montant(it) ?: 0.0)) },
                             clavier = KeyboardType.Decimal,
+                            actif = !verrouille,
                         )
                     }
                 }
@@ -175,6 +184,7 @@ fun EcranDevis(
                     Checkbox(
                         checked = courant.signeChezClient,
                         onCheckedChange = { maj(courant.copy(signeChezClient = it)) },
+                        enabled = !verrouille,
                         modifier = Modifier.size(48.dp),
                     )
                     Text("Signé chez le client (rétractation 14 jours)", style = MaterialTheme.typography.bodyMedium)
@@ -183,6 +193,7 @@ fun EcranDevis(
                     Checkbox(
                         checked = courant.mentionTauxReduit,
                         onCheckedChange = { maj(courant.copy(mentionTauxReduit = it)) },
+                        enabled = !verrouille,
                         modifier = Modifier.size(48.dp),
                     )
                     Text("Travaux à TVA réduite (mention à signer)", style = MaterialTheme.typography.bodyMedium)
@@ -325,9 +336,15 @@ fun EcranDevis(
             BoutonGeant(
                 texte = if (verrouille) "Voir le devis et l'envoyer" else "Enregistrer et prévisualiser",
                 onClick = {
-                    portee.launch(Dispatchers.IO) {
-                        OperationsDevis.enregistrer(courant, lignes, dao)
-                        withContext(Dispatchers.Main) { onDetail() }
+                    if (verrouille) {
+                        // Rien à enregistrer sur un devis verrouillé : on ouvre
+                        // seulement son détail.
+                        onDetail()
+                    } else {
+                        portee.launch(Dispatchers.IO) {
+                            OperationsDevis.enregistrer(courant, lignes, dao)
+                            withContext(Dispatchers.Main) { onDetail() }
+                        }
                     }
                 },
             )
