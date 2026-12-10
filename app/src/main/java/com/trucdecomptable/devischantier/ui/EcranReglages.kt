@@ -63,6 +63,11 @@ fun EcranReglages(
 ) {
     val portee = rememberCoroutineScope()
     var version by remember { mutableStateOf(0) }
+    // Compose n'invalide que les scopes qui ont lu l'état : sans cette lecture,
+    // rafraichir() incrémentait un compteur que personne ne lisait et les
+    // bascules restaient dans leur ancien état à l'écran (revue 2.7).
+    @Suppress("UNUSED_VARIABLE")
+    val versionAffichee = version
     var message by remember { mutableStateOf("") }
     var rechercheEntreprise by remember { mutableStateOf("") }
     var resultats by remember { mutableStateOf<List<com.trucdecomptable.devischantier.api.EntrepriseResultat>>(emptyList()) }
@@ -364,10 +369,17 @@ fun EcranReglages(
                     },
                 )
                 if (reglages.iaFournisseur == "AUTRE") {
+                    val baseUrl = reglages.iaBaseUrl
                     ChampTexte(
-                        "Adresse de l'API (ex. https://…/v1)",
-                        reglages.iaBaseUrl,
+                        "Adresse de l'API (https obligatoire)",
+                        baseUrl,
                         onValeur = { reglages.iaBaseUrl = it },
+                        aide = when {
+                            baseUrl.isBlank() -> "Exemple : https://api.exemple.fr/v1"
+                            !ClaudeClient.adresseAutorisee(baseUrl) ->
+                                "Adresse refusée : le schéma doit être https://, sinon la clé API circulerait en clair."
+                            else -> "La clé API sera envoyée à ${ClaudeClient.hote(baseUrl)}."
+                        },
                     )
                 }
                 ChampTexte(
@@ -397,26 +409,30 @@ fun EcranReglages(
                             if (cle.isNullOrBlank()) {
                                 testCle = "Aucune clé enregistrée."
                             } else {
-                                portee.launch(Dispatchers.IO) {
-                                    val base = reglages.iaBaseUrl.ifBlank { ClaudeClient.BASE }
-                                    val resultat = ClaudeClient.listerModeles(cle, base)
-                                    withContext(Dispatchers.Main) {
-                                        testCle = resultat.fold(
-                                            onSuccess = { liste ->
-                                                modeles = liste
-                                                // L'identifiant enregistré peut avoir été retiré :
-                                                // on garde celui de la liste s'il n'y figure plus.
-                                                if (liste.isNotEmpty() && liste.none { it == reglages.iaModele }) {
-                                                    reglages.iaModele =
-                                                        ClaudeClient.classerModeles(liste)[reglages.iaNiveau]
-                                                            ?.takeIf { it.isNotBlank() }
-                                                            ?: liste.first()
-                                                }
-                                                "Clé valide. Modèle utilisé : ${reglages.iaModele}"
-                                            },
-                                            onFailure = { "Échec : ${it.message}" },
-                                        )
-                                        rafraichir()
+                                val base = reglages.iaBaseUrl.ifBlank { ClaudeClient.BASE }
+                                if (!ClaudeClient.adresseAutorisee(base)) {
+                                    testCle = "Adresse API refusée : HTTPS obligatoire."
+                                } else {
+                                    portee.launch(Dispatchers.IO) {
+                                        val resultat = ClaudeClient.listerModeles(cle, base)
+                                        withContext(Dispatchers.Main) {
+                                            testCle = resultat.fold(
+                                                onSuccess = { liste ->
+                                                    modeles = liste
+                                                    // L'identifiant enregistré peut avoir été retiré :
+                                                    // on garde celui de la liste s'il n'y figure plus.
+                                                    if (liste.isNotEmpty() && liste.none { it == reglages.iaModele }) {
+                                                        reglages.iaModele =
+                                                            ClaudeClient.classerModeles(liste)[reglages.iaNiveau]
+                                                                ?.takeIf { it.isNotBlank() }
+                                                                ?: liste.first()
+                                                    }
+                                                    "Clé valide. Modèle utilisé : ${reglages.iaModele}"
+                                                },
+                                                onFailure = { "Échec : ${it.message}" },
+                                            )
+                                            rafraichir()
+                                        }
                                     }
                                 }
                             }
@@ -582,9 +598,23 @@ fun EcranReglages(
                 Spacer(Modifier.height(8.dp))
                 ChampTexte(
                     "Phrase secrète (6 caractères minimum)",
-                    if (motDePasse.isBlank() && reglages.motDePasseSauvegarde != null) "•••••• (déjà définie)" else motDePasse,
+                    motDePasse,
                     onValeur = { motDePasse = it },
+                    // Le masque reste une aide, jamais la valeur du champ :
+                    // sinon la première frappe enregistrait « •••••• (déjà définie)x »
+                    // comme phrase réelle (revue 2.8).
+                    aide = if (reglages.motDePasseSauvegarde != null) {
+                        "Une phrase est déjà enregistrée. Saisissez-la à nouveau pour la remplacer."
+                    } else null,
                 )
+                if (reglages.motDePasseNonSecurise) {
+                    Spacer(Modifier.height(6.dp))
+                    BlocAlerte(
+                        "Ce téléphone n'a pas de coffre sécurisé : la phrase fonctionne pendant " +
+                            "cette session mais n'est pas enregistrée. Elle sera à ressaisir au prochain démarrage.",
+                        Couleurs.rouge,
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BoutonSecondaire(
                         "Enregistrer la phrase",
@@ -717,7 +747,7 @@ fun EcranReglages(
                     onClick = {
                         Partage.envoyerTexte(
                             contexte,
-                            "fabrice.heuvrard@gmail.com",
+                            contexte.getString(com.trucdecomptable.devischantier.R.string.email_support),
                             "Journal Devis Chantier ${BuildConfig.VERSION_NAME}",
                             Diag.dump(),
                         )

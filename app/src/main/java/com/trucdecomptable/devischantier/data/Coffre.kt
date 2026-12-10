@@ -25,6 +25,14 @@ object Coffre {
     @Volatile
     var enMemoire: String? = null
 
+    /**
+     * Même repli pour la phrase secrète des sauvegardes : sans Keystore, elle
+     * restait utilisable pour la session au lieu d'être silencieusement perdue
+     * et de faire échouer la sauvegarde automatique en boucle (revue 3.7).
+     */
+    @Volatile
+    var motDePasseEnMemoire: String? = null
+
     val keystoreIndisponible: Boolean
         get() = !runCatching { cle() }.isSuccess
 

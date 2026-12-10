@@ -51,6 +51,11 @@ fun EcranOnboarding(
     var etape by remember { mutableStateOf(0) }
     var metier by remember { mutableStateOf("plombier") }
     var message by remember { mutableStateOf("") }
+    var version by remember { mutableStateOf(0) }
+    // Lecture volontaire : Compose n'invalide que les scopes qui ont lu l'état,
+    // donc la bascule de TVA ne se redessinerait jamais (revue 2.7).
+    @Suppress("UNUSED_VARIABLE")
+    val versionAffichee = version
 
     val etapes = 4
 
@@ -150,6 +155,7 @@ fun EcranOnboarding(
                         if (reglages.assujetti) "Assujetti à la TVA" else "Franchise en base de TVA",
                         onClick = {
                             reglages.regimeTva = if (reglages.assujetti) "FRANCHISE" else "ASSUJETTI"
+                            version++
                         },
                     )
                     Spacer(Modifier.height(8.dp))
@@ -164,6 +170,7 @@ fun EcranOnboarding(
                         "Attestation valable un an à partir d'aujourd'hui",
                         onClick = {
                             reglages.attestationExpiration = Formats.plusDeJours(System.currentTimeMillis(), 365)
+                            version++
                         },
                     )
                     Text(

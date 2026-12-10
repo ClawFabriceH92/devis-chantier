@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Devis Chantier</string>
+    <!-- Adresse de support, hors du code : l'utilisateur peut la remplacer
+         par celle de son propre support (revue 4.4). -->
+    <string name="email_support">fabrice.heuvrard@gmail.com</string>
     <string name="shortcut_dictee">Devis vocal</string>
     <string name="shortcut_dictee_long">Nouveau devis vocal</string>
     <string name="shortcut_devis">Nouveau devis</string>

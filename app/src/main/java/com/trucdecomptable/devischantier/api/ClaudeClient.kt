@@ -307,7 +307,24 @@ object ClaudeClient {
 
     // ------------------------------------------------------------- transport
 
+    /**
+     * L'adresse de l'API est saisie librement : elle doit être HTTPS, sinon la
+     * clé partirait en clair ou vers un hôte arbitraire (revue 4.6).
+     */
+    fun adresseAutorisee(url: String): Boolean =
+        url.isBlank() || runCatching {
+            val uri = java.net.URI(url)
+            uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+        }.getOrDefault(false)
+
+    /** Hôte qui recevra la clé, à afficher avant l'envoi. */
+    fun hote(url: String): String =
+        runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+
     private fun requete(url: String, corps: String?, entetes: Map<String, String>): Resultat {
+        if (!adresseAutorisee(url)) {
+            return Resultat(ok = false, erreur = "Adresse API refusée : HTTPS obligatoire.", code = 0)
+        }
         val connexion = URL(url).openConnection() as HttpURLConnection
         try {
             connexion.connectTimeout = TIMEOUT_MS
