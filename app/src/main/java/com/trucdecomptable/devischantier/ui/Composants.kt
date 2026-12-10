@@ -130,6 +130,7 @@ fun ChampTexte(
     clavier: KeyboardType = KeyboardType.Text,
     lignes: Int = 1,
     aide: String? = null,
+    actif: Boolean = true,
 ) {
     Column(modifier.fillMaxWidth()) {
         OutlinedTextField(
@@ -138,6 +139,7 @@ fun ChampTexte(
             label = { Text(etiquette, fontSize = 16.sp) },
             singleLine = lignes == 1,
             minLines = lignes,
+            enabled = actif,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = clavier),
             modifier = Modifier
                 .fillMaxWidth()

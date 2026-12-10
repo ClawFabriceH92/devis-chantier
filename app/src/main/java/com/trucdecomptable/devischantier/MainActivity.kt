@@ -37,11 +37,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.trucdecomptable.devischantier.data.BaseLocale
 import com.trucdecomptable.devischantier.data.Depots
+import com.trucdecomptable.devischantier.data.Devis
 import com.trucdecomptable.devischantier.data.Reglages
 import com.trucdecomptable.devischantier.data.Statut
 import com.trucdecomptable.devischantier.devis.OperationsDevis
 import com.trucdecomptable.devischantier.ui.BoutonGeant
 import com.trucdecomptable.devischantier.ui.DevisTheme
+import com.trucdecomptable.devischantier.ui.DialogueConfirmation
 import com.trucdecomptable.devischantier.ui.EcranAchats
 import com.trucdecomptable.devischantier.ui.EcranArticles
 import com.trucdecomptable.devischantier.ui.EcranClients
@@ -109,22 +111,24 @@ private fun Application(reglages: Reglages, intention: Intent?) {
             if (!reglages.onboardingFait) Ecran.Onboarding else Ecran.Devis,
         )
     }
+    // Suppression en attente de confirmation : le point d'entrée unique de
+    // l'action, pour qu'aucun écran ne puisse détruire un brouillon sans
+    // confirmation (revue 2.4).
+    var aSupprimer by remember { mutableStateOf<Devis?>(null) }
 
     val devis by dao.devis().collectAsStateWithLifecycle(initialValue = emptyList())
     val clients by dao.clients().collectAsStateWithLifecycle(initialValue = emptyList())
     val articles by dao.articles().collectAsStateWithLifecycle(initialValue = emptyList())
 
-    // Raccourcis de l'écran d'accueil du téléphone (devischantier://dictee, //nouveau)
-    // et notification d'un rappel (EXTRA_DEVIS_ID).
+    // Raccourci de l'écran d'accueil du téléphone (devischantier://dictee)
+    // et notification d'un rappel (EXTRA_DEVIS_ID). Le raccourci « Nouveau
+    // devis » ouvre l'application : le manifeste n'expose que l'hôte « dictee »,
+    // pour qu'aucune autre application ne puisse créer des brouillons (revue 4.7).
     LaunchedEffect(intention) {
         val source = intention ?: return@LaunchedEffect
         val devisId = source.getLongExtra(MainActivity.EXTRA_DEVIS_ID, 0L).takeIf { it > 0 }
         when {
             source.data?.host == "dictee" -> ecran = Ecran.Dictee(null)
-            source.data?.host == "nouveau" -> {
-                val id = withContext(Dispatchers.IO) { OperationsDevis.nouveau(dao, reglages) }
-                ecran = Ecran.Edition(id)
-            }
             devisId != null -> ecran = Ecran.Detail(
                 devisId,
                 relancer = source.getBooleanExtra(MainActivity.EXTRA_RELANCER, false),
@@ -206,6 +210,7 @@ private fun Application(reglages: Reglages, intention: Intent?) {
                 Ecran.Devis -> EcranAccueil(
                     devis = devis,
                     nomEntreprise = reglages.entrepriseNom,
+                    reglages = reglages,
                     onOuvrir = { ecran = Ecran.Detail(it) },
                     onNouveau = {
                         portee.launch(Dispatchers.IO) {
@@ -216,26 +221,30 @@ private fun Application(reglages: Reglages, intention: Intent?) {
                     onDictee = { ecran = Ecran.Dictee(null) },
                     onReglages = { ecran = Ecran.Reglages },
                     onAction = { devisCible, action ->
-                        when (action) {
-                            "DUPLIQUER" -> portee.launch(Dispatchers.IO) {
-                                val id = OperationsDevis.dupliquer(dao, reglages, devisCible.id)
-                                withContext(Dispatchers.Main) { if (id != null) ecran = Ecran.Edition(id) }
-                            }
-                            "VERSION" -> portee.launch(Dispatchers.IO) {
-                                val id = OperationsDevis.nouvelleVersion(dao, devisCible.id)
-                                withContext(Dispatchers.Main) { if (id != null) ecran = Ecran.Edition(id) }
-                            }
-                            "RELANCER" -> ecran = Ecran.Detail(devisCible.id, relancer = true)
-                            "ACCEPTER" -> portee.launch(Dispatchers.IO) {
-                                OperationsDevis.marquerAccepte(dao, devisCible)
-                            }
-                            "TRANSMETTRE" -> ecran = Ecran.Detail(devisCible.id)
-                            "FACTURE" -> portee.launch(Dispatchers.IO) {
-                                OperationsDevis.marquerFacture(dao, devisCible)
-                            }
-                            "SUPPRIMER" -> portee.launch(Dispatchers.IO) {
-                                dao.supprimerLignes(devisCible.id)
-                                dao.supprimerDevis(devisCible.id)
+                        // Même tableau de transitions que les deux écrans : la
+                        // règle est vérifiée une troisième fois ici, au point
+                        // d'exécution (revue 2.2 / 8.4).
+                        if (action in OperationsDevis.transitions(devisCible.statut)) {
+                            when (action) {
+                                OperationsDevis.Action.DUPLIQUER -> portee.launch(Dispatchers.IO) {
+                                    val id = OperationsDevis.dupliquer(dao, reglages, devisCible.id)
+                                    withContext(Dispatchers.Main) { if (id != null) ecran = Ecran.Edition(id) }
+                                }
+                                OperationsDevis.Action.VERSION -> portee.launch(Dispatchers.IO) {
+                                    val id = OperationsDevis.nouvelleVersion(dao, devisCible.id)
+                                    withContext(Dispatchers.Main) { if (id != null) ecran = Ecran.Edition(id) }
+                                }
+                                OperationsDevis.Action.RELANCER -> ecran = Ecran.Detail(devisCible.id, relancer = true)
+                                // « Accepté » exige le bon pour accord : on ouvre
+                                // l'écran de détail, où la signature se fait.
+                                OperationsDevis.Action.SIGNER -> ecran = Ecran.Detail(devisCible.id)
+                                OperationsDevis.Action.TRANSMETTRE -> ecran = Ecran.Detail(devisCible.id)
+                                OperationsDevis.Action.FACTURE -> portee.launch(Dispatchers.IO) {
+                                    OperationsDevis.marquerFacture(dao, devisCible)
+                                }
+                                // Toute suppression passe par une confirmation,
+                                // quel que soit l'écran d'où vient l'action (revue 2.4).
+                                OperationsDevis.Action.SUPPRIMER -> aSupprimer = devisCible
                             }
                         }
                     },
@@ -300,6 +309,22 @@ private fun Application(reglages: Reglages, intention: Intent?) {
             if (disponible != null) UpdateManager.ignorerVersion(disponible.version) else UpdateManager.dismiss()
         },
     )
+
+    aSupprimer?.let { cible ->
+        DialogueConfirmation(
+            titre = "Supprimer ce brouillon ?",
+            texte = "Le devis ${cible.numero} et ses lignes seront supprimés définitivement.",
+            libelleConfirmer = "Supprimer",
+            onConfirmer = {
+                portee.launch(Dispatchers.IO) {
+                    dao.supprimerLignes(cible.id)
+                    dao.supprimerDevis(cible.id)
+                }
+                aSupprimer = null
+            },
+            onAnnuler = { aSupprimer = null },
+        )
+    }
 }
 
 /** La mise à jour doit se voir, pas seulement exister dans les réglages. */

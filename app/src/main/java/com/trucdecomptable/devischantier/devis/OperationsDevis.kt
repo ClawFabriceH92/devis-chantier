@@ -23,6 +23,37 @@ object OperationsDevis {
 
     data class Contenu(val devis: Devis, val lignes: List<Ligne>, val client: Client?)
 
+    /** Actions du cycle de vie, nommées une fois pour l'accueil et le détail. */
+    object Action {
+        const val DUPLIQUER = "DUPLIQUER"
+        const val VERSION = "VERSION"
+        const val RELANCER = "RELANCER"
+        const val SIGNER = "SIGNER"
+        const val TRANSMETTRE = "TRANSMETTRE"
+        const val FACTURE = "FACTURE"
+        const val SUPPRIMER = "SUPPRIMER"
+    }
+
+    /**
+     * Le tableau unique des transitions : l'accueil, le détail et l'activité
+     * s'y réfèrent. Sans lui, un devis refusé pouvait être facturé depuis le
+     * détail et pas depuis l'accueil (revue 2.2 / 8.4).
+     */
+    fun transitions(statut: String): Set<String> = when (statut) {
+        // Un brouillon peut être signé sur place (« bon pour accord ») ; une
+        // fois la signature recueillie, il bascule en ACCEPTE.
+        Statut.BROUILLON -> setOf(Action.SIGNER, Action.SUPPRIMER, Action.DUPLIQUER)
+        // « Accepté » n'est proposé que par l'écran de signature : un devis
+        // accepté sans « bon pour accord » n'a pas la même valeur juridique.
+        Statut.ENVOYE -> setOf(Action.RELANCER, Action.SIGNER, Action.DUPLIQUER, Action.VERSION)
+        Statut.ACCEPTE -> setOf(Action.TRANSMETTRE, Action.FACTURE, Action.DUPLIQUER, Action.VERSION)
+        Statut.TRANSMIS -> setOf(Action.TRANSMETTRE, Action.FACTURE, Action.DUPLIQUER, Action.VERSION)
+        Statut.FACTURE -> setOf(Action.DUPLIQUER, Action.VERSION)
+        Statut.REFUSE -> setOf(Action.DUPLIQUER, Action.VERSION)
+        Statut.EXPIRE -> setOf(Action.RELANCER, Action.DUPLIQUER, Action.VERSION)
+        else -> emptySet()
+    }
+
     data class Preparation(
         val ok: Boolean,
         val pdf: File? = null,
@@ -127,6 +158,10 @@ object OperationsDevis {
             email = reglages.email,
         )
         val avecMentions = devis.copy(mentionsTexte = mentions)
+        // La signature enregistrée sur le devis doit entrer dans le PDF :
+        // l'écran de signature stocke un PNG dans Devis.signatureChemin, mais
+        // aucun appel ne le relisait, donc le PDF « accepté » partait vierge.
+        val signatureBitmap = signature ?: GenerateurPdf.chargerBitmap(devis.signatureChemin)
         val pdf = GenerateurPdf.generer(
             context = context,
             devis = avecMentions,
@@ -134,7 +169,7 @@ object OperationsDevis {
             lignes = lignes,
             entreprise = entreprise,
             logo = GenerateurPdf.chargerBitmap(reglages.logoChemin),
-            signature = signature,
+            signature = signatureBitmap,
             avecMarge = avecMarge,
         )
         val donnees = File(pdf.parentFile, "devis-${devis.numero}-${devis.indice}.json")
