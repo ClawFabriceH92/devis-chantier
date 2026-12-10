@@ -112,7 +112,7 @@ verifier "Validité (jours)"
 # Le titre « Lignes du devis » peut être sorti de l'écran après le défilement
 # vers les champs suivants : c'est « Ajouter une ligne », dans la même carte,
 # qui prouve que la section est rendue.
-verifier "Ajouter une ligne"
+voir "Ajouter une ligne"
 $UI capture devis-edition
 
 echo "== 6. contrôle des erreurs et plantages"
