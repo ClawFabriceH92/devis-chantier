@@ -69,7 +69,7 @@ object GenerateurPdf {
 
         y = blocTotaux(toile, totaux, devis, entreprise, y)
         y = blocMentions(toile, devis, entreprise, y)
-        if (signature != null || devis.signeChezClient || devis.statut != "BROUILLON") {
+        if (signature != null || devis.dateAcceptation != null || devis.signeChezClient) {
             blocSignature(toile, devis, entreprise, signature, y)
         }
         piedDePage(toile, devis, numeroPage, entreprise)
@@ -148,7 +148,10 @@ object GenerateurPdf {
         val normal = Paint().apply { textSize = 9.5f; isAntiAlias = true; color = Color.DKGRAY }
         canvas.drawText("CLIENT", MARGE, y, gras)
         canvas.drawText(devis.clientNom.ifBlank { client?.nom ?: "—" }, MARGE, y + 13f, gras)
-        val adresse = devis.adresseChantier ?: client?.adresse
+        // Bloc CLIENT : adresse de facturation du devis, jamais celle du
+        // chantier (elle a sa propre ligne plus bas, cf. revue 2.6).
+        val adresse = listOf(devis.clientAdresse, devis.adresseChantier, client?.adresse)
+            .firstOrNull { !it.isNullOrBlank() }
         var ligneY = y + 26f
         if (!adresse.isNullOrBlank()) {
             for (morceau in decouper(adresse, 42f, normal, 200f)) {
@@ -261,7 +264,7 @@ object GenerateurPdf {
             isFakeBoldText = true
         }
         val x = LARGEUR - MARGE - 4f
-        if (totaux.tvaParTaux.isNotEmpty() && devis.totalTVA > 0) {
+        if (totaux.tvaParTaux.isNotEmpty() && totaux.totalTVA > 0) {
             totaux.tvaParTaux.forEach { (taux, montant) ->
                 canvas.drawText("TVA ${Formats.nombre(taux)} % : ${Formats.euros(montant)}", x, y, normal)
                 y += 14f
@@ -272,7 +275,7 @@ object GenerateurPdf {
             y += 14f
         }
         canvas.drawText("Total HT : ${Formats.euros(totaux.totalHT)}", x, y, normal); y += 14f
-        if (devis.totalTVA > 0) {
+        if (totaux.totalTVA > 0) {
             canvas.drawText("Total TVA : ${Formats.euros(totaux.totalTVA)}", x, y, normal); y += 14f
         }
         canvas.drawText("Total TTC : ${Formats.euros(totaux.totalTTC)}", x, y + 4f, gras); y += 20f
@@ -313,7 +316,13 @@ object GenerateurPdf {
         val gras = Paint().apply { textSize = 10f; isAntiAlias = true; isFakeBoldText = true; color = entreprise.couleur }
         canvas.drawText("Bon pour accord", MARGE, y, gras)
         val normal = Paint().apply { textSize = 9f; isAntiAlias = true; color = Color.DKGRAY }
-        canvas.drawText("Date : ${dateFr.format(Date(devis.dateAcceptation ?: System.currentTimeMillis()))}", MARGE, y + 14f, normal)
+        // Une date de signature ne s'imprime que si le client a réellement
+        // signé : sinon le document porterait une preuve fabriquée (revue 3.5).
+        val dateAcceptation = devis.dateAcceptation
+        canvas.drawText(
+            if (dateAcceptation != null) "Date : ${dateFr.format(Date(dateAcceptation))}" else "Date :",
+            MARGE, y + 14f, normal,
+        )
         canvas.drawText("Signature du client :", MARGE, y + 30f, normal)
         canvas.drawRect(MARGE, y + 36f, MARGE + 200f, y + 96f, Paint().apply {
             style = Paint.Style.STROKE; color = Color.LTGRAY; strokeWidth = 1f
